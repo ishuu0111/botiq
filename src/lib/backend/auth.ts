@@ -59,7 +59,9 @@ export async function createAndDispatchOtp(
   challengeId: string;
   expiresInSec: number;
   smsSent: boolean;
+  emailSent: boolean;
   deliveryChannel: string;
+  deliveryError?: string;
   previewOtp?: string;
 }> {
   const db = readDatabase();
@@ -129,37 +131,60 @@ export async function createAndDispatchOtp(
 
   writeDatabase(db);
 
-  // Dispatch OTP via configured SMS provider (Fast2SMS or Twilio)
+  // Dispatch OTP via configured SMS provider (Fast2SMS or Twilio) + optional Email (Resend)
   let smsSent = false;
+  let emailSent = false;
   let deliveryChannel = "server-log";
+  let deliveryError = "";
 
-  const fast2smsKey = process.env.FAST2SMS_API_KEY;
-  const twilioSid = process.env.TWILIO_ACCOUNT_SID;
-  const twilioToken = process.env.TWILIO_AUTH_TOKEN;
-  const twilioFrom = process.env.TWILIO_PHONE_NUMBER;
+  const fast2smsKey = process.env.FAST2SMS_API_KEY?.trim();
+  const twilioSid = process.env.TWILIO_ACCOUNT_SID?.trim();
+  const twilioToken = process.env.TWILIO_AUTH_TOKEN?.trim();
+  const twilioFrom = process.env.TWILIO_PHONE_NUMBER?.trim();
+  const resendKey = process.env.RESEND_API_KEY?.trim();
 
   if (fast2smsKey) {
-    try {
-      const resp = await fetch("https://www.fast2sms.com/dev/bulkV2", {
-        method: "POST",
-        headers: {
-          authorization: fast2smsKey,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          route: "q",
-          message: `Your SONIA BOTIQ Admin login OTP is ${otp}. Valid for 5 minutes. Do not share.`,
-          language: "english",
-          flash: 0,
-          numbers: phone,
-        }),
-      });
-      if (resp.ok) {
-        smsSent = true;
-        deliveryChannel = "Fast2SMS";
+    // Try Fast2SMS OTP route first, then Quick SMS ("q") route if needed
+    const payloads = [
+      { route: "otp", variables_values: otp, numbers: phone },
+      {
+        route: "q",
+        message: `Your SONIA BOTIQ Admin login OTP is ${otp}. Valid for 5 minutes. Do not share.`,
+        language: "english",
+        flash: 0,
+        numbers: phone,
+      },
+    ];
+
+    for (const payload of payloads) {
+      try {
+        const resp = await fetch("https://www.fast2sms.com/dev/bulkV2", {
+          method: "POST",
+          headers: {
+            authorization: fast2smsKey,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        });
+        const data = (await resp.json().catch(() => null)) as {
+          return?: boolean;
+          message?: string | string[];
+        } | null;
+
+        if (resp.ok && data?.return === true) {
+          smsSent = true;
+          deliveryChannel = `Fast2SMS (${payload.route})`;
+          deliveryError = "";
+          break;
+        } else {
+          const msg = Array.isArray(data?.message)
+            ? data.message.join(", ")
+            : data?.message || `HTTP ${resp.status}`;
+          deliveryError = `Fast2SMS: ${msg}`;
+        }
+      } catch (err) {
+        deliveryError = err instanceof Error ? `Fast2SMS network error: ${err.message}` : "Fast2SMS request failed.";
       }
-    } catch {
-      smsSent = false;
     }
   } else if (twilioSid && twilioToken && twilioFrom) {
     try {
@@ -183,19 +208,48 @@ export async function createAndDispatchOtp(
       if (resp.ok) {
         smsSent = true;
         deliveryChannel = "Twilio SMS";
+      } else {
+        deliveryError = `Twilio SMS failed (HTTP ${resp.status}).`;
       }
     } catch {
-      smsSent = false;
+      deliveryError = "Twilio network error.";
+    }
+  } else {
+    deliveryError = "No SMS API key (FAST2SMS_API_KEY or Twilio) is configured in Vercel Environment Variables.";
+  }
+
+  // Optional free Email OTP delivery via Resend (resend.com)
+  if (resendKey) {
+    try {
+      const resp = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: process.env.RESEND_FROM_EMAIL || "SONIA BOTIQ <onboarding@resend.dev>",
+          to: [email],
+          subject: `SONIA BOTIQ Admin Login OTP: ${otp}`,
+          text: `Your SONIA BOTIQ Admin Login OTP is ${otp}. It is valid for 5 minutes. Do not share this code.`,
+        }),
+      });
+      if (resp.ok) {
+        emailSent = true;
+        deliveryChannel = smsSent ? `${deliveryChannel} + Email` : "Email (Resend)";
+      }
+    } catch {
+      // Ignore email error if SMS already succeeded
     }
   }
 
-  if (!smsSent) {
-    console.info(`[SONIA BOTIQ ADMIN OTP] Phone: +91${phone} | Email: ${email} | OTP: ${otp}`);
+  if (!smsSent && !emailSent) {
+    console.info(`[SONIA BOTIQ ADMIN OTP] Phone: +91${phone} | Email: ${email} | OTP: ${otp} | Reason: ${deliveryError}`);
   }
 
   appendSecurityLog(
     "OTP_SENT",
-    `OTP dispatched via ${deliveryChannel} to +91 ${phone.slice(0, 2)}******${phone.slice(-2)}`,
+    `OTP dispatched via ${deliveryChannel} to +91 ${phone.slice(0, 2)}******${phone.slice(-2)}${deliveryError ? ` (${deliveryError})` : ""}`,
     ip
   );
 
@@ -207,7 +261,9 @@ export async function createAndDispatchOtp(
     challengeId,
     expiresInSec: Math.floor(OTP_TTL_MS / 1000),
     smsSent,
+    emailSent,
     deliveryChannel,
+    ...(deliveryError && !smsSent ? { deliveryError } : {}),
     ...(allowPreview ? { previewOtp: otp } : {}),
   };
 }

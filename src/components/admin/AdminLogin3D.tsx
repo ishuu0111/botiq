@@ -25,6 +25,7 @@ export function AdminLogin3D({ onSuccess }: AdminLogin3DProps) {
   const [otpDigits, setOtpDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [deliveryInfo, setDeliveryInfo] = useState("");
+  const [deliveryError, setDeliveryError] = useState("");
   const [previewOtp, setPreviewOtp] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -57,10 +58,13 @@ export function AdminLogin3D({ onSuccess }: AdminLogin3DProps) {
       setChallengeId(data.challengeId);
       setSecondsLeft(data.expiresInSec || 300);
       setPreviewOtp(data.previewOtp || "");
+      setDeliveryError(data.deliveryError || "");
       setDeliveryInfo(
         data.smsSent
           ? `6-digit OTP sent via ${data.deliveryChannel} to +91 ${phone}`
-          : `Registered in DB. Enter the 6-digit OTP sent for +91 ${phone}`
+          : data.emailSent
+          ? `6-digit OTP sent to ${email} (SMS unavailable)`
+          : `Email & phone saved in database for +91 ${phone}`
       );
       setOtpDigits(["", "", "", "", "", ""]);
       setStep(2);
@@ -243,6 +247,15 @@ export function AdminLogin3D({ onSuccess }: AdminLogin3DProps) {
                   ))}
                 </div>
               </div>
+
+              {deliveryError && !previewOtp && (
+                <div className="rounded-xl bg-[#fff8e6] border border-[#b8860b]/40 px-4 py-3 text-xs text-[#6b4e06]">
+                  <strong>SMS Not Delivered:</strong> {deliveryError}
+                  <span className="block mt-1 text-[11px]">
+                    Check <code>FAST2SMS_API_KEY</code> in Vercel (or add free <code>RESEND_API_KEY</code> for Email OTP / <code>DEMO_OTP_PREVIEW=true</code> for testing), then Redeploy.
+                  </span>
+                </div>
+              )}
 
               {previewOtp && (
                 <div className="rounded-xl bg-[#eef8f4] border border-[#0f4c45]/30 px-4 py-3 text-xs text-[#0f4c45]">
