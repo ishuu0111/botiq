@@ -1,36 +1,25 @@
-import fs from "node:fs";
-import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { readDatabase, writeDatabase } from "@/lib/backend/db";
 import { checkRateLimit } from "@/lib/backend/rateLimit";
 import type { CustomInquiry, InquiryStatus, ServiceCategory } from "@/lib/backend/types";
 
-const UPLOAD_DIR = path.join(process.cwd(), "public", "uploads", "custom");
-
-function saveCompressedDataUrl(dataUrl: string, trackingCode: string): string {
+function validateCompressedDataUrl(dataUrl: string): string {
   if (!dataUrl || !dataUrl.startsWith("data:image/")) {
     return "";
   }
   const match = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/);
   if (!match) return "";
 
-  const ext = match[1] === "jpeg" ? "jpg" : match[1];
   const base64Data = match[2];
   const buffer = Buffer.from(base64Data, "base64");
 
-  // Cap stored upload at 2 MB to protect disk & bandwidth
+  // Cap stored upload at 2 MB to protect memory & bandwidth
   if (buffer.length > 2 * 1024 * 1024) {
     throw new Error("Image is too large after compression. Please choose a smaller photo.");
   }
 
-  if (!fs.existsSync(UPLOAD_DIR)) {
-    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-  }
-
-  const fileName = `${trackingCode}-${Date.now()}.${ext}`;
-  const fullPath = path.join(UPLOAD_DIR, fileName);
-  fs.writeFileSync(fullPath, buffer);
-  return `/uploads/custom/${fileName}`;
+  // Return the compressed data URL directly so it works on read-only serverless hosts (Vercel)
+  return dataUrl;
 }
 
 export async function GET(req: NextRequest) {
@@ -81,7 +70,7 @@ export async function POST(req: NextRequest) {
 
     const db = readDatabase();
     const trackingCode = `SB-${Math.floor(1000 + Math.random() * 9000)}`;
-    const imageUrl = body.imageDataUrl ? saveCompressedDataUrl(body.imageDataUrl, trackingCode) : "";
+    const imageUrl = body.imageDataUrl ? validateCompressedDataUrl(body.imageDataUrl) : "";
 
     const now = new Date().toISOString();
     const inquiry: CustomInquiry = {

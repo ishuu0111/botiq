@@ -1,8 +1,13 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { DesignItem, ShopDatabase, CustomInquiry, CallBooking } from "./types";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+// On Vercel/serverless, process.cwd() (/var/task) is read-only; use os.tmpdir() (/tmp)
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const DATA_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), "sonia-botiq-data")
+  : path.join(process.cwd(), "data");
 const DB_FILE = path.join(DATA_DIR, "sonia-botiq-db.json");
 
 const SEED_DESIGNS: DesignItem[] = [
