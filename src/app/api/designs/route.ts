@@ -1,13 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
+import { appendSecurityLog, requireAdminSession } from "@/lib/backend/auth";
 import { appCache } from "@/lib/backend/cache";
 import { readDatabase, writeDatabase } from "@/lib/backend/db";
 import { checkRateLimit } from "@/lib/backend/rateLimit";
+import {
+  getClientIp,
+  sanitizeHexColor,
+  sanitizeSafeImageUrl,
+  sanitizeText,
+  verifySameOrigin,
+} from "@/lib/backend/security";
 import type { DesignItem, ServiceCategory, WorkPlacement } from "@/lib/backend/types";
+
+const VALID_MOTIFS = new Set(["peacock", "floral", "temple", "geometric", "classic"]);
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const q = (searchParams.get("q") ?? "").trim().toLowerCase();
-  const category = searchParams.get("category") ?? "All";
+  const q = sanitizeText(searchParams.get("q") ?? "", 60).toLowerCase();
+  const category = sanitizeText(searchParams.get("category") ?? "All", 40);
   const maxPriceRaw = searchParams.get("maxPrice");
   const maxPrice = maxPriceRaw ? Number(maxPriceRaw) : null;
   const trending = searchParams.get("trending") === "true";
@@ -30,7 +40,7 @@ export async function GET(req: NextRequest) {
   if (trending) {
     items = items.filter((d) => d.isTrending);
   }
-  if (maxPrice && !Number.isNaN(maxPrice)) {
+  if (maxPrice && !Number.isNaN(maxPrice) && maxPrice > 0) {
     items = items.filter((d) => d.priceMin <= maxPrice);
   }
   if (q) {
@@ -52,8 +62,18 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for") ?? "local";
-  const rate = checkRateLimit(`designs-post:${ip}`, 15, 60_000);
+  if (!verifySameOrigin(req)) {
+    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+  }
+
+  const ip = getClientIp(req);
+  const session = await requireAdminSession(req);
+  if (!session.valid) {
+    appendSecurityLog("UNAUTHORIZED_ACCESS", "Blocked unauthenticated design creation", ip);
+    return NextResponse.json({ error: "Admin login required." }, { status: 401 });
+  }
+
+  const rate = checkRateLimit(`designs-post:${ip}`, 20, 60_000);
   if (!rate.allowed) {
     return NextResponse.json(
       { error: `Too many requests. Try again in ${rate.retryAfterSec}s.` },
@@ -61,36 +81,84 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const body = (await req.json()) as Partial<DesignItem>;
-  if (!body.title || !body.category || !body.priceMin || !body.priceMax) {
-    return NextResponse.json(
-      { error: "Please fill in design title, category, and price range." },
-      { status: 400 }
-    );
+  try {
+    const body = (await req.json()) as Partial<DesignItem>;
+    const title = sanitizeText(body.title, 100);
+    const category = sanitizeText(body.category, 40) as ServiceCategory;
+    const priceMin = Number(body.priceMin);
+    const priceMax = Number(body.priceMax);
+    const turnaroundDays = Math.min(60, Math.max(1, Number(body.turnaroundDays ?? 3)));
+
+    if (!title || !category || Number.isNaN(priceMin) || Number.isNaN(priceMax) || priceMin <= 0 || priceMax < priceMin) {
+      return NextResponse.json(
+        { error: "Please enter a valid title, category, and min/max price." },
+        { status: 400 }
+      );
+    }
+
+    const motif = body.motifStyle && VALID_MOTIFS.has(body.motifStyle) ? body.motifStyle : "floral";
+    const imageUrl = body.imageUrl ? sanitizeSafeImageUrl(body.imageUrl) : "";
+
+    const db = readDatabase();
+    const newDesign: DesignItem = {
+      id: `des-${Date.now()}`,
+      code: sanitizeText(body.code, 20) || `SB-${Math.floor(100 + Math.random() * 900)}`,
+      title,
+      category,
+      workPlacement: (sanitizeText(body.workPlacement, 30) as WorkPlacement) || "Back Neck",
+      priceMin,
+      priceMax,
+      turnaroundDays,
+      fabricRecommended: sanitizeText(body.fabricRecommended, 80) || "Raw Silk / Pattu",
+      simpleNote: sanitizeText(body.simpleNote, 240) || "Custom stitched neatly at Sonia Botiq, Vizianagaram.",
+      accentColor: sanitizeHexColor(body.accentColor, "#D4AF37"),
+      silkColor: sanitizeHexColor(body.silkColor, "#144535"),
+      motifStyle: motif,
+      imageUrl: imageUrl || undefined,
+      isTrending: Boolean(body.isTrending),
+      createdAt: new Date().toISOString(),
+    };
+
+    db.designs.unshift(newDesign);
+    writeDatabase(db);
+    appCache.invalidatePrefix("designs:");
+    appendSecurityLog("ADMIN_ACTION", `Added design ${newDesign.code}: ${newDesign.title}`, ip);
+
+    return NextResponse.json({ design: newDesign }, { status: 201 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Could not add design.";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  if (!verifySameOrigin(req)) {
+    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+  }
+
+  const ip = getClientIp(req);
+  const session = await requireAdminSession(req);
+  if (!session.valid) {
+    appendSecurityLog("UNAUTHORIZED_ACCESS", "Blocked unauthenticated design deletion", ip);
+    return NextResponse.json({ error: "Admin login required." }, { status: 401 });
+  }
+
+  const { searchParams } = new URL(req.url);
+  const id = sanitizeText(searchParams.get("id") ?? "", 60);
+  if (!id) {
+    return NextResponse.json({ error: "Design ID is required." }, { status: 400 });
   }
 
   const db = readDatabase();
-  const newDesign: DesignItem = {
-    id: `des-${Date.now()}`,
-    code: body.code?.trim() || `SB-${Math.floor(100 + Math.random() * 900)}`,
-    title: body.title.trim(),
-    category: body.category as ServiceCategory,
-    workPlacement: (body.workPlacement as WorkPlacement) ?? "Back Neck",
-    priceMin: Number(body.priceMin),
-    priceMax: Number(body.priceMax),
-    turnaroundDays: Number(body.turnaroundDays ?? 3),
-    fabricRecommended: body.fabricRecommended?.trim() || "Raw Silk / Pattu",
-    simpleNote: body.simpleNote?.trim() || "Custom stitched neatly at Sonia Botiq, Vizianagaram.",
-    accentColor: body.accentColor || "#D4AF37",
-    silkColor: body.silkColor || "#144535",
-    motifStyle: body.motifStyle ?? "floral",
-    isTrending: Boolean(body.isTrending),
-    createdAt: new Date().toISOString(),
-  };
+  const prevLen = db.designs.length;
+  db.designs = db.designs.filter((d) => d.id !== id);
+  if (db.designs.length === prevLen) {
+    return NextResponse.json({ error: "Design not found." }, { status: 404 });
+  }
 
-  db.designs.unshift(newDesign);
   writeDatabase(db);
   appCache.invalidatePrefix("designs:");
+  appendSecurityLog("ADMIN_ACTION", `Deleted design ${id}`, ip);
 
-  return NextResponse.json({ design: newDesign }, { status: 201 });
+  return NextResponse.json({ deleted: true });
 }

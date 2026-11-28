@@ -234,22 +234,29 @@ function DesignsCatalogInner() {
                       className="relative p-6 border-b border-[#b8860b]/25 flex flex-col justify-between min-h-[160px]"
                       style={{ backgroundColor: d.silkColor }}
                     >
-                      {/* Category background image */}
-                      {bgImage && (
+                      {/* Uploaded photo or Category background image */}
+                      {d.imageUrl ? (
+                        <div className="absolute inset-0">
+                          <img src={d.imageUrl} alt={d.title} className="w-full h-full object-cover" loading="lazy" />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/25 to-black/25" />
+                        </div>
+                      ) : bgImage ? (
                         <div className="absolute inset-0 opacity-15">
                           <img src={bgImage} alt="" className="w-full h-full object-cover" loading="lazy" />
                         </div>
-                      )}
+                      ) : null}
                       <div className="relative z-10 flex items-center justify-between text-[11px]">
-                        <span className="rounded-full bg-black/35 backdrop-blur-sm px-2.5 py-0.5 text-[#f7df94] font-medium">
+                        <span className="rounded-full bg-black/45 backdrop-blur-sm px-2.5 py-0.5 text-[#f7df94] font-medium">
                           {d.code}
                         </span>
-                        <span className="rounded-full bg-black/35 backdrop-blur-sm px-2.5 py-0.5 text-white">
+                        <span className="rounded-full bg-black/45 backdrop-blur-sm px-2.5 py-0.5 text-white">
                           {d.workPlacement}
                         </span>
                       </div>
-                      <div className="relative z-10 my-4">
-                        <MotifIllustration style={d.motifStyle} accent={d.accentColor} />
+                      <div className="relative z-10 my-4 min-h-[64px]">
+                        {!d.imageUrl && (
+                          <MotifIllustration style={d.motifStyle} accent={d.accentColor} />
+                        )}
                       </div>
                       <p className="relative z-10 text-center text-[11px] text-white/90">
                         Best on: {d.fabricRecommended}

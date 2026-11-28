@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Camera, ChevronDown, Search, Sparkles, Star } from "lucide-react";
+import type { SiteConfig } from "@/lib/backend/types";
 
 const HERO_IMAGES = [
   {
@@ -30,9 +31,17 @@ const HERO_IMAGES = [
 export function HeroSection() {
   const [activeIdx, setActiveIdx] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  const [siteConfig, setSiteConfig] = useState<SiteConfig | null>(null);
 
   useEffect(() => {
     setLoaded(true);
+    fetch("/api/site-config", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.siteConfig) setSiteConfig(d.siteConfig);
+      })
+      .catch(() => {});
+
     const timer = setInterval(() => {
       setActiveIdx((i) => (i + 1) % HERO_IMAGES.length);
     }, 5000);
@@ -74,6 +83,12 @@ export function HeroSection() {
       </div>
 
       <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-16 w-full">
+        {siteConfig?.announcementBanner && (
+          <div className="mb-6 inline-flex items-center gap-2 rounded-2xl bg-[#8b1e3f] text-white px-4 py-2 text-xs sm:text-sm font-semibold shadow-lg">
+            <Sparkles className="w-4 h-4 text-[#f7df94] shrink-0" />
+            <span>{siteConfig.announcementBanner}</span>
+          </div>
+        )}
         <div className="max-w-2xl">
           {/* Animated badge */}
           <div
@@ -87,7 +102,7 @@ export function HeroSection() {
               ))}
             </div>
             <span className="text-xs font-semibold text-[#68122d]">
-              Trusted by 500+ Families in Vizianagaram
+              {siteConfig?.heroBadge || "Trusted by 500+ Families in Vizianagaram"}
             </span>
           </div>
 
@@ -97,9 +112,9 @@ export function HeroSection() {
               loaded ? "opacity-100 translate-y-0" : "opacity-0 translate-y-8"
             }`}
           >
-            Stunning{" "}
+            {siteConfig?.heroTitlePrefix || "Stunning"}{" "}
             <span className="text-[#8b1e3f] relative inline-block">
-              Maggam
+              {siteConfig?.heroTitleHighlight || "Maggam"}
               <svg className="absolute -bottom-1 left-0 w-full h-2" viewBox="0 0 200 8">
                 <path
                   d="M0 6 Q50 0 100 4 Q150 8 200 2"
@@ -110,7 +125,7 @@ export function HeroSection() {
                 />
               </svg>
             </span>{" "}
-            &amp; Computer Work That Turns Heads.
+            {siteConfig?.heroTitleSuffix || "& Computer Work That Turns Heads."}
           </h1>
 
           <p
@@ -118,8 +133,12 @@ export function HeroSection() {
               loaded ? "opacity-100 translate-y-0" : "opacity-0 translate-y-8"
             }`}
           >
-            Blouse stitching, bridal embroidery, langa vonis, frocks, kurtis &amp; men&apos;s
-            shirts — all crafted with love in <strong className="text-[#0f4c45]">Vizianagaram</strong>.
+            {siteConfig?.heroSubtitle || (
+              <>
+                Blouse stitching, bridal embroidery, langa vonis, frocks, kurtis &amp; men&apos;s
+                shirts — all crafted with love in <strong className="text-[#0f4c45]">Vizianagaram</strong>.
+              </>
+            )}
           </p>
 
           {/* CTA Buttons */}

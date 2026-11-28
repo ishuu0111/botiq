@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { DesignItem, ShopDatabase, CustomInquiry, CallBooking } from "./types";
+import type {
+  DesignItem,
+  ShopDatabase,
+  CustomInquiry,
+  CallBooking,
+  SiteConfig,
+} from "./types";
 
 // On Vercel/serverless, process.cwd() (/var/task) is read-only; use os.tmpdir() (/tmp)
 const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
@@ -9,6 +15,19 @@ const DATA_DIR = IS_SERVERLESS
   ? path.join(os.tmpdir(), "sonia-botiq-data")
   : path.join(process.cwd(), "data");
 const DB_FILE = path.join(DATA_DIR, "sonia-botiq-db.json");
+
+export const DEFAULT_SITE_CONFIG: SiteConfig = {
+  heroBadge: "Trusted by 500+ Families in Vizianagaram",
+  heroTitlePrefix: "Stunning",
+  heroTitleHighlight: "Maggam",
+  heroTitleSuffix: "& Computer Work That Turns Heads.",
+  heroSubtitle:
+    "Blouse stitching, bridal embroidery, langa vonis, frocks, kurtis & men's shirts — all crafted with love in Vizianagaram.",
+  announcementBanner: "",
+  shopTiming: "Every day, 10:00 AM to 8:30 PM",
+  whatsappNumber: "7989056532",
+  updatedAt: "2026-11-28T00:00:00Z",
+};
 
 const SEED_DESIGNS: DesignItem[] = [
   {
@@ -221,24 +240,41 @@ const SEED_INQUIRIES: CustomInquiry[] = [
 
 const SEED_BOOKINGS: CallBooking[] = [];
 
+function createInitialDb(): ShopDatabase {
+  return {
+    designs: SEED_DESIGNS,
+    inquiries: SEED_INQUIRIES,
+    bookings: SEED_BOOKINGS,
+    siteConfig: DEFAULT_SITE_CONFIG,
+    otpChallenges: [],
+    activeSessions: [],
+    securityLogs: [],
+  };
+}
+
 function ensureDbFile(): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   if (!fs.existsSync(DB_FILE)) {
-    const initial: ShopDatabase = {
-      designs: SEED_DESIGNS,
-      inquiries: SEED_INQUIRIES,
-      bookings: SEED_BOOKINGS,
-    };
-    fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2), "utf-8");
+    fs.writeFileSync(DB_FILE, JSON.stringify(createInitialDb(), null, 2), "utf-8");
   }
 }
 
 export function readDatabase(): ShopDatabase {
   ensureDbFile();
   const raw = fs.readFileSync(DB_FILE, "utf-8");
-  return JSON.parse(raw) as ShopDatabase;
+  const parsed = JSON.parse(raw) as Partial<ShopDatabase>;
+  return {
+    designs: parsed.designs ?? SEED_DESIGNS,
+    inquiries: parsed.inquiries ?? SEED_INQUIRIES,
+    bookings: parsed.bookings ?? SEED_BOOKINGS,
+    siteConfig: { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig ?? {}) },
+    adminAccount: parsed.adminAccount,
+    otpChallenges: parsed.otpChallenges ?? [],
+    activeSessions: parsed.activeSessions ?? [],
+    securityLogs: parsed.securityLogs ?? [],
+  };
 }
 
 export function writeDatabase(db: ShopDatabase): void {

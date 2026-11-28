@@ -1,45 +1,67 @@
 import { NextRequest, NextResponse } from "next/server";
+import { appendSecurityLog, requireAdminSession } from "@/lib/backend/auth";
 import { readDatabase, writeDatabase } from "@/lib/backend/db";
 import { checkRateLimit } from "@/lib/backend/rateLimit";
+import {
+  getClientIp,
+  isValidIndianPhone,
+  normalizePhone,
+  sanitizeSafeImageUrl,
+  sanitizeText,
+  verifySameOrigin,
+} from "@/lib/backend/security";
 import type { CustomInquiry, InquiryStatus, ServiceCategory } from "@/lib/backend/types";
 
-function validateCompressedDataUrl(dataUrl: string): string {
-  if (!dataUrl || !dataUrl.startsWith("data:image/")) {
-    return "";
-  }
-  const match = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/);
-  if (!match) return "";
-
-  const base64Data = match[2];
-  const buffer = Buffer.from(base64Data, "base64");
-
-  // Cap stored upload at 2 MB to protect memory & bandwidth
-  if (buffer.length > 2 * 1024 * 1024) {
-    throw new Error("Image is too large after compression. Please choose a smaller photo.");
-  }
-
-  // Return the compressed data URL directly so it works on read-only serverless hosts (Vercel)
-  return dataUrl;
-}
+const VALID_STATUSES = new Set<InquiryStatus>(["PENDING", "CAN_MAKE", "NEED_TO_TALK", "NOT_POSSIBLE"]);
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const trackingCode = searchParams.get("code")?.trim().toUpperCase();
+  const trackingCode = sanitizeText(searchParams.get("code") ?? "", 20).toUpperCase();
 
   const db = readDatabase();
+
+  // Public single-item lookup by tracking code: redact customer phone for privacy
   if (trackingCode) {
     const found = db.inquiries.find((i) => i.trackingCode.toUpperCase() === trackingCode);
     if (!found) {
       return NextResponse.json({ error: "No upload found with this code." }, { status: 404 });
     }
-    return NextResponse.json({ inquiry: found });
+    return NextResponse.json({
+      inquiry: {
+        id: found.id,
+        trackingCode: found.trackingCode,
+        customerName: found.customerName,
+        customerPhone: "", // Redacted in public tracking response
+        garmentType: found.garmentType,
+        needByDate: found.needByDate,
+        customerNotes: found.customerNotes,
+        imageUrl: found.imageUrl,
+        status: found.status,
+        quotedPrice: found.quotedPrice,
+        estimatedDays: found.estimatedDays,
+        ownerReply: found.ownerReply,
+        createdAt: found.createdAt,
+        updatedAt: found.updatedAt,
+      },
+    });
+  }
+
+  // Listing all customer inquiries requires verified Admin session
+  const session = await requireAdminSession(req);
+  if (!session.valid) {
+    appendSecurityLog("UNAUTHORIZED_ACCESS", "Blocked unauthenticated access to all inquiries", getClientIp(req));
+    return NextResponse.json({ error: "Admin login required." }, { status: 401 });
   }
 
   return NextResponse.json({ inquiries: db.inquiries });
 }
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for") ?? "local";
+  if (!verifySameOrigin(req)) {
+    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+  }
+
+  const ip = getClientIp(req);
   const rate = checkRateLimit(`inquiries-post:${ip}`, 10, 60_000);
   if (!rate.allowed) {
     return NextResponse.json(
@@ -58,19 +80,19 @@ export async function POST(req: NextRequest) {
       imageDataUrl?: string;
     };
 
-    const customerName = (body.customerName ?? "").trim();
-    const customerPhone = (body.customerPhone ?? "").replace(/\D/g, "");
+    const customerName = sanitizeText(body.customerName, 80);
+    const customerPhone = normalizePhone(body.customerPhone);
 
-    if (!customerName || customerPhone.length < 10) {
+    if (!customerName || !isValidIndianPhone(customerPhone)) {
       return NextResponse.json(
-        { error: "Please enter your name and a valid 10-digit phone number." },
+        { error: "Please enter your name and a valid 10-digit mobile number." },
         { status: 400 }
       );
     }
 
     const db = readDatabase();
     const trackingCode = `SB-${Math.floor(1000 + Math.random() * 9000)}`;
-    const imageUrl = body.imageDataUrl ? validateCompressedDataUrl(body.imageDataUrl) : "";
+    const imageUrl = body.imageDataUrl ? sanitizeSafeImageUrl(body.imageDataUrl) : "";
 
     const now = new Date().toISOString();
     const inquiry: CustomInquiry = {
@@ -78,9 +100,9 @@ export async function POST(req: NextRequest) {
       trackingCode,
       customerName,
       customerPhone,
-      garmentType: body.garmentType ?? "Blouse Stitching",
-      needByDate: body.needByDate || "Flexible",
-      customerNotes: (body.customerNotes ?? "").trim(),
+      garmentType: (sanitizeText(body.garmentType, 40) as ServiceCategory) || "Blouse Stitching",
+      needByDate: sanitizeText(body.needByDate, 30) || "Flexible",
+      customerNotes: sanitizeText(body.customerNotes, 400),
       imageUrl,
       status: "PENDING",
       createdAt: now,
@@ -98,6 +120,17 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  if (!verifySameOrigin(req)) {
+    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+  }
+
+  const ip = getClientIp(req);
+  const session = await requireAdminSession(req);
+  if (!session.valid) {
+    appendSecurityLog("UNAUTHORIZED_ACCESS", "Blocked unauthenticated inquiry update", ip);
+    return NextResponse.json({ error: "Admin login required." }, { status: 401 });
+  }
+
   const body = (await req.json()) as {
     id?: string;
     status?: InquiryStatus;
@@ -106,12 +139,13 @@ export async function PATCH(req: NextRequest) {
     ownerReply?: string;
   };
 
-  if (!body.id || !body.status) {
-    return NextResponse.json({ error: "Inquiry ID and status are required." }, { status: 400 });
+  const id = sanitizeText(body.id, 60);
+  if (!id || !body.status || !VALID_STATUSES.has(body.status)) {
+    return NextResponse.json({ error: "Valid inquiry ID and status are required." }, { status: 400 });
   }
 
   const db = readDatabase();
-  const idx = db.inquiries.findIndex((i) => i.id === body.id);
+  const idx = db.inquiries.findIndex((i) => i.id === id);
   if (idx === -1) {
     return NextResponse.json({ error: "Inquiry not found." }, { status: 404 });
   }
@@ -119,12 +153,23 @@ export async function PATCH(req: NextRequest) {
   db.inquiries[idx] = {
     ...db.inquiries[idx],
     status: body.status,
-    quotedPrice: body.quotedPrice ?? db.inquiries[idx].quotedPrice,
-    estimatedDays: body.estimatedDays ?? db.inquiries[idx].estimatedDays,
-    ownerReply: body.ownerReply ?? db.inquiries[idx].ownerReply,
+    quotedPrice:
+      body.quotedPrice !== undefined
+        ? sanitizeText(body.quotedPrice, 80)
+        : db.inquiries[idx].quotedPrice,
+    estimatedDays:
+      body.estimatedDays !== undefined
+        ? Math.min(60, Math.max(1, Number(body.estimatedDays) || 3))
+        : db.inquiries[idx].estimatedDays,
+    ownerReply:
+      body.ownerReply !== undefined
+        ? sanitizeText(body.ownerReply, 400)
+        : db.inquiries[idx].ownerReply,
     updatedAt: new Date().toISOString(),
   };
 
   writeDatabase(db);
+  appendSecurityLog("ADMIN_ACTION", `Updated quote ${db.inquiries[idx].trackingCode} -> ${body.status}`, ip);
+
   return NextResponse.json({ inquiry: db.inquiries[idx] });
 }

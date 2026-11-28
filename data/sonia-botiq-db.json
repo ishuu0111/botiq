@@ -235,5 +235,71 @@
       "updatedAt": "2026-11-28T07:18:22.274Z"
     }
   ],
-  "bookings": []
+  "bookings": [],
+  "siteConfig": {
+    "heroBadge": "Trusted by 500+ Families in Vizianagaram",
+    "heroTitlePrefix": "Stunning",
+    "heroTitleHighlight": "Maggam",
+    "heroTitleSuffix": "& Computer Work That Turns Heads.",
+    "heroSubtitle": "Blouse stitching, bridal embroidery, langa vonis, frocks, kurtis & men's shirts — all crafted with love in Vizianagaram.",
+    "announcementBanner": "",
+    "shopTiming": "Every day, 10:00 AM to 8:30 PM",
+    "whatsappNumber": "7989056532",
+    "updatedAt": "2026-11-28T00:00:00Z"
+  },
+  "adminAccount": {
+    "email": "owner@soniabotiq.com",
+    "phone": "7989056532",
+    "registeredAt": "2026-11-28T15:27:22.648Z"
+  },
+  "otpChallenges": [
+    {
+      "id": "otp-5331cada-bb56-41b0-bd91-3228a3aa13be",
+      "email": "owner@soniabotiq.com",
+      "phone": "7989056532",
+      "otpHash": "aa9c30150ea1d1544df27f9241386de764e591e40a4beb11538cc5fad3c2805e",
+      "salt": "6ee51cef9b1f1b9ac0cd6a62f5119eee",
+      "expiresAt": 1795879942648,
+      "attempts": 0,
+      "createdAt": 1795879642648
+    }
+  ],
+  "activeSessions": [],
+  "securityLogs": [
+    {
+      "id": "sec-1795879642653-d0eb",
+      "event": "OTP_SENT",
+      "detail": "OTP dispatched via server-log to +91 79******32",
+      "ip": "::1",
+      "timestamp": "2026-11-28T15:27:22.654Z"
+    },
+    {
+      "id": "sec-1795879642649",
+      "event": "OTP_REQUESTED",
+      "detail": "OTP requested for owner@soniabotiq.com (+91 79******32)",
+      "ip": "::1",
+      "timestamp": "2026-11-28T15:27:22.649Z"
+    },
+    {
+      "id": "sec-1795879642617-c2d3",
+      "event": "UNAUTHORIZED_ACCESS",
+      "detail": "Blocked unauthenticated access to all inquiries",
+      "ip": "::1",
+      "timestamp": "2026-11-28T15:27:22.617Z"
+    },
+    {
+      "id": "sec-1795879642601-3a39",
+      "event": "UNAUTHORIZED_ACCESS",
+      "detail": "Blocked unauthenticated access to security logs",
+      "ip": "::1",
+      "timestamp": "2026-11-28T15:27:22.601Z"
+    },
+    {
+      "id": "sec-1795879642546-88d0",
+      "event": "UNAUTHORIZED_ACCESS",
+      "detail": "Blocked unauthenticated access to bookings",
+      "ip": "::1",
+      "timestamp": "2026-11-28T15:27:22.546Z"
+    }
+  ]
 }
