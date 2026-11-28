@@ -40,6 +40,11 @@ export function Footer() {
                 Shop QR Code Poster
               </Link>
             </li>
+            <li>
+              <Link href="/admin" className="text-[#e5d4c2]/80 hover:text-[#f7df94] transition">
+                Admin Login
+              </Link>
+            </li>
           </ul>
         </div>
 
